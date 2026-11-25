@@ -9,6 +9,8 @@
 #  - afwijkingen gebruiken alleen dagen waarvoor ook een gemeten waarde is.
 #
 #  wr/er = Remeha warmte/stroom · wg/eh = gemeten warmte (ESPHome) / stroom (HomeWizard)
+#  Let op: gebruik de heat_pump_*-sensoren. De heating_energy_*-sensoren tellen
+#  ook de gasketel mee (consumed = stroom + gas in kWh) en kloppen niet als de ketel bijspringt.
 #
 # Vereist: warmtepomp_cop_vergelijking.yaml (sensor.cop_gemeten_gisteren met attribuut 'dag').
 #
@@ -24,11 +26,11 @@ template:
   - triggers:
       - trigger: state
         entity_id:
-          - sensor.remeha_heatpump_heating_energy_delivered_yesterday
-          - sensor.remeha_heatpump_heating_energy_consumed_yesterday
+          - sensor.remeha_heatpump_heat_pump_heat_produced_yesterday
+          - sensor.remeha_heatpump_heat_pump_electricity_yesterday
         not_to: ["unavailable", "unknown"]
       - trigger: state
-        entity_id: sensor.remeha_heatpump_heating_energy_delivered_yesterday
+        entity_id: sensor.remeha_heatpump_heat_pump_heat_produced_yesterday
         attribute: day
       - trigger: state
         entity_id: sensor.cop_gemeten_gisteren
@@ -44,10 +46,10 @@ template:
     variables:
       reset: "{{ trigger.id == 'reset' }}"
       herbereken: "{{ trigger.id == 'herbereken' }}"
-      dag_r: "{{ state_attr('sensor.remeha_heatpump_heating_energy_delivered_yesterday', 'day') | string }}"
-      dag_e: "{{ state_attr('sensor.remeha_heatpump_heating_energy_consumed_yesterday', 'day') | string }}"
-      wr: "{{ states('sensor.remeha_heatpump_heating_energy_delivered_yesterday') | float(-1) }}"
-      er: "{{ states('sensor.remeha_heatpump_heating_energy_consumed_yesterday') | float(-1) }}"
+      dag_r: "{{ state_attr('sensor.remeha_heatpump_heat_pump_heat_produced_yesterday', 'day') | string }}"
+      dag_e: "{{ state_attr('sensor.remeha_heatpump_heat_pump_electricity_yesterday', 'day') | string }}"
+      wr: "{{ states('sensor.remeha_heatpump_heat_pump_heat_produced_yesterday') | float(-1) }}"
+      er: "{{ states('sensor.remeha_heatpump_heat_pump_electricity_yesterday') | float(-1) }}"
       dag_g: "{{ state_attr('sensor.cop_gemeten_gisteren', 'dag') | string }}"
       wg: "{{ state_attr('sensor.cop_gemeten_gisteren', 'warmte_kwh') | float(-1) }}"
       eh: "{{ state_attr('sensor.cop_gemeten_gisteren', 'stroom_kwh') | float(-1) }}"
