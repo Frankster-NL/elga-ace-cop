@@ -128,7 +128,7 @@ template:
       sp: "{{ states('input_number.stroomprijs_huidig_tarief') | float(0) }}"
       kwh_m3: >
         {{ states('input_number.gas_calorische_waarde') | float(9.77)
-           * states('input_number.cv_rendement') | float(0.95) }}
+           * states('input_number.cv_rendement') | float(0.90) }}
       # Een teller die terugloopt (reset) telt als 0, niet als negatief.
       dw: "{{ 0 if eerste else ([w - wv | float(0), 0] | max) }}"
       do: "{{ 0 if eerste or ov is none else ([o - ov | float(0), 0] | max) }}"

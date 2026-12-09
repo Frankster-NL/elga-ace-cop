@@ -1,0 +1,198 @@
+# packages/warmtepomp_historie.yaml
+# Legt vast wat HA anders NIET in de langetermijnstatistiek bewaart
+# (die blijft voor altijd; gewone historie maar ~10 dagen):
+#   - thermostaat: kamertemperatuur, setpoint, warmtevraag
+#   - stooklijn en activiteit-temperaturen (zodat je ziet wanneer je iets wijzigde)
+#   - bedrijfstoestanden als % van de tijd (uurgemiddelde = % van dat uur):
+#     warmtepomp aan, ontdooien, ketel cv (gemeten warmte), Tzerra warm water
+#   - buitenluchtvochtigheid (bepaalt hoe vaak de pomp moet ontdooien)
+#
+#   - Elga Ace-parameters die je handmatig op het apparaat wijzigt (HP000, HP030):
+#     vul de nieuwe waarde in bij de helper; de sensor bewaart hem voor altijd.
+#
+# Alleen nieuwe helpers en template-sensoren; bestaande entiteiten blijven ongewijzigd.
+
+input_number:
+  elga_ace_hp000:
+    name: Elga Ace HP000
+    min: -20
+    max: 20
+    step: 0.5
+    mode: box
+    unit_of_measurement: "°C"
+    icon: mdi:tune-vertical
+  elga_ace_hp030:
+    name: Elga Ace HP030
+    min: 0
+    max: 600
+    step: 1
+    mode: box
+    unit_of_measurement: min
+    icon: mdi:timer-cog-outline
+
+template:
+  - sensor:
+      # ---------- Thermostaat (climate.hele_huis) ----------
+      - name: "Kamertemperatuur hele huis"
+        unique_id: historie_kamertemperatuur_hele_huis
+        unit_of_measurement: "°C"
+        device_class: temperature
+        state_class: measurement
+        state: "{{ state_attr('climate.hele_huis', 'current_temperature') }}"
+        availability: "{{ state_attr('climate.hele_huis', 'current_temperature') is number }}"
+
+      - name: "Setpoint hele huis"
+        unique_id: historie_setpoint_hele_huis
+        unit_of_measurement: "°C"
+        device_class: temperature
+        state_class: measurement
+        state: "{{ state_attr('climate.hele_huis', 'temperature') }}"
+        availability: "{{ state_attr('climate.hele_huis', 'temperature') is number }}"
+
+      - name: "Kamer boven setpoint"
+        unique_id: historie_kamer_boven_setpoint
+        unit_of_measurement: "K"
+        state_class: measurement
+        icon: mdi:thermometer-chevron-up
+        state: >
+          {{ (state_attr('climate.hele_huis', 'current_temperature')
+              - state_attr('climate.hele_huis', 'temperature')) | round(1) }}
+        availability: >
+          {{ state_attr('climate.hele_huis', 'current_temperature') is number
+             and state_attr('climate.hele_huis', 'temperature') is number }}
+
+      # NB: de Remeha-thermostaat meldt 'heating' zolang het systeem verwarmt (stooklijn),
+      # ook als de kamer boven het setpoint zit. Zegt dus weinig over echte warmtevraag.
+      - name: "Warmtevraag thermostaat"
+        unique_id: historie_warmtevraag_thermostaat
+        unit_of_measurement: "%"
+        state_class: measurement
+        icon: mdi:radiator
+        state: "{{ 100 if state_attr('climate.hele_huis', 'hvac_action') == 'heating' else 0 }}"
+        availability: "{{ has_value('climate.hele_huis') }}"
+
+      # ---------- Bedrijfstoestanden (% van de tijd) ----------
+      - name: "Warmtepomp in bedrijf"
+        unique_id: historie_warmtepomp_in_bedrijf
+        unit_of_measurement: "%"
+        state_class: measurement
+        icon: mdi:heat-pump
+        state: "{{ 100 if states('sensor.warmtepomp_power') | float(0) > 150 else 0 }}"
+        availability: "{{ has_value('sensor.warmtepomp_power') }}"
+
+      - name: "Warmtepomp ontdooit"
+        unique_id: historie_warmtepomp_ontdooit
+        unit_of_measurement: "%"
+        state_class: measurement
+        icon: mdi:snowflake-melt
+        state: "{{ 100 if is_state('binary_sensor.elga_ace_cop_ontdooien', 'on') else 0 }}"
+        availability: "{{ has_value('binary_sensor.elga_ace_cop_ontdooien') }}"
+
+      - name: "Ketel verwarmt cv"
+        unique_id: historie_ketel_verwarmt_cv
+        unit_of_measurement: "%"
+        state_class: measurement
+        icon: mdi:water-boiler
+        # Gemeten ketelwarmte ≥ 0,5 kW (niet alleen 'water stroomt door de ketellus')
+        state: "{{ 100 if states('sensor.elga_ace_cop_ketel_thermisch_vermogen') | float(0) >= 0.5 else 0 }}"
+        availability: "{{ has_value('sensor.elga_ace_cop_ketel_thermisch_vermogen') }}"
+
+      # Was "Tzerra brander aan". De stekker ziet alleen branden op hoog vermogen
+      # (= warm water), dus de opgebouwde statistiek is in feite al 'warm water'.
+      - name: "Tzerra warm water bezig"
+        unique_id: historie_tzerra_brander_aan
+        unit_of_measurement: "%"
+        state_class: measurement
+        icon: mdi:shower-head
+        state: "{{ 100 if states('sensor.tzerra_warm_water_actief') | int(0) == 1 else 0 }}"
+        availability: "{{ has_value('sensor.tzerra_warm_water_actief') }}"
+
+      # ---------- Stooklijn en programma (Remeha) ----------
+      - name: "Stooklijn basis"
+        unique_id: historie_stooklijn_basis
+        unit_of_measurement: "°C"
+        device_class: temperature
+        state_class: measurement
+        state: "{{ states('sensor.hele_huis_heating_curve_base_setpoint') }}"
+        availability: "{{ is_number(states('sensor.hele_huis_heating_curve_base_setpoint')) }}"
+
+      - name: "Stooklijn helling"
+        unique_id: historie_stooklijn_helling
+        state_class: measurement
+        icon: mdi:chart-line-variant
+        state: "{{ states('sensor.hele_huis_heating_curve_slope') }}"
+        availability: "{{ is_number(states('sensor.hele_huis_heating_curve_slope')) }}"
+
+      - name: "Maximale aanvoertemperatuur"
+        unique_id: historie_max_aanvoer
+        unit_of_measurement: "°C"
+        device_class: temperature
+        state_class: measurement
+        state: "{{ states('sensor.hele_huis_maximum_flow_temperature') }}"
+        availability: "{{ is_number(states('sensor.hele_huis_maximum_flow_temperature')) }}"
+
+      - name: "Activiteit ochtend"
+        unique_id: historie_activiteit_ochtend
+        unit_of_measurement: "°C"
+        device_class: temperature
+        state_class: measurement
+        state: "{{ states('sensor.hele_huis_activity_ochtend') }}"
+        availability: "{{ is_number(states('sensor.hele_huis_activity_ochtend')) }}"
+
+      - name: "Activiteit thuis"
+        unique_id: historie_activiteit_thuis
+        unit_of_measurement: "°C"
+        device_class: temperature
+        state_class: measurement
+        state: "{{ states('sensor.hele_huis_activity_thuis') }}"
+        availability: "{{ is_number(states('sensor.hele_huis_activity_thuis')) }}"
+
+      - name: "Activiteit avond"
+        unique_id: historie_activiteit_avond
+        unit_of_measurement: "°C"
+        device_class: temperature
+        state_class: measurement
+        state: "{{ states('sensor.hele_huis_activity_avond') }}"
+        availability: "{{ is_number(states('sensor.hele_huis_activity_avond')) }}"
+
+      - name: "Activiteit slapen"
+        unique_id: historie_activiteit_slapen
+        unit_of_measurement: "°C"
+        device_class: temperature
+        state_class: measurement
+        state: "{{ states('sensor.hele_huis_activity_slapen') }}"
+        availability: "{{ is_number(states('sensor.hele_huis_activity_slapen')) }}"
+
+      - name: "Activiteit weg"
+        unique_id: historie_activiteit_weg
+        unit_of_measurement: "°C"
+        device_class: temperature
+        state_class: measurement
+        state: "{{ states('sensor.hele_huis_activity_weg') }}"
+        availability: "{{ is_number(states('sensor.hele_huis_activity_weg')) }}"
+
+      # ---------- Elga Ace-parameters (handmatig bijgehouden) ----------
+      - name: "Elga Ace parameter HP000"
+        unique_id: historie_elga_ace_hp000
+        unit_of_measurement: "°C"
+        state_class: measurement
+        icon: mdi:tune-vertical
+        state: "{{ states('input_number.elga_ace_hp000') }}"
+        availability: "{{ is_number(states('input_number.elga_ace_hp000')) }}"
+
+      - name: "Elga Ace parameter HP030"
+        unique_id: historie_elga_ace_hp030
+        unit_of_measurement: min
+        state_class: measurement
+        icon: mdi:timer-cog-outline
+        state: "{{ states('input_number.elga_ace_hp030') }}"
+        availability: "{{ is_number(states('input_number.elga_ace_hp030')) }}"
+
+      # ---------- Buiten ----------
+      - name: "Buiten luchtvochtigheid"
+        unique_id: historie_buiten_luchtvochtigheid
+        unit_of_measurement: "%"
+        device_class: humidity
+        state_class: measurement
+        state: "{{ state_attr('weather.knmi_home', 'humidity') }}"
+        availability: "{{ state_attr('weather.knmi_home', 'humidity') is number }}"

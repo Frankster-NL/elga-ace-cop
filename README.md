@@ -32,8 +32,10 @@ An ESP32 with two flow meters and four PT1000 sensors measures the heat flowing 
 7. [Home Assistant](#7-home-assistant)
 8. [Dashboard](#8-dashboard)
 9. [Clean slate](#9-clean-slate)
-10. [Troubleshooting](#10-troubleshooting)
-11. [Repository layout](#11-repository-layout)
+10. [Accuracy and known limitations](#10-accuracy-and-known-limitations)
+11. [Troubleshooting](#11-troubleshooting)
+12. [Repository layout](#12-repository-layout)
+13. [Changelog](CHANGELOG.md)
 
 ---
 
@@ -144,7 +146,7 @@ Entities you get include: Flow (pipe 7), Flow boiler loop (pipe 5), T1 to T4, De
 2. Put all PT1000s in it together, close to each other, and stir now and then.
 3. Note each sensor's average reading over a few minutes.
 4. Set `offset = 0.00 − measured value` in the `filters:` of each sensor.
-5. Optionally check at about 35 °C and 50 °C, with all sensors in the same well-stirred water bath. If the spread between sensors stays within about 0.05 K, you do not need a slope correction.
+5. Also check at about 35 °C and 50 °C, with all sensors in the same well-stirred water bath. If the spread between sensors stays within about 0.05 K, you do not need a slope correction. Do this for **every** sensor, including one you replace or calibrate later: my T4 was only calibrated in ice and read 0.07–0.12 K high at 20–27 °C, which makes the heat about 3% too high.
 
 The *difference* between sensors matters more than the absolute value: at a ΔT of 3 K, a 0.1 K error already gives about 3% error in heat.
 
@@ -160,6 +162,12 @@ Do this with each flow meter on a tap or garden hose, before you fit it:
 6. Run one check test. A deviation within ±1.5% is good.
 
 The calibration belongs to the physical meter, not to the pipe. If you swap meters, the table moves with the meter to the other GPIO.
+
+Calibrate up to the flow your installation actually runs at. My heat pump runs at 18–21 L/min, but my table only goes up to 11.5 L/min; above that, ESPHome extends the last segment. Also keep in mind that the test uses cold tap water, while the heating water is 25–35 °C.
+
+### 6.3 Check in the installation
+
+When water flows but nothing heats it, T4 − T1 should be about 0 K. You see this at the start of a run (pump on, compressor not yet heating) and during the pump overrun after the compressor stops. If the difference stays around +0.1 K, correct the T4 offset at operating temperature (or do the water-bath check from 6.1 again).
 
 ---
 
@@ -180,11 +188,11 @@ The calibration belongs to the physical meter, not to the pipe. If you swap mete
    | `sensor.warmtepomp_energy_import` | heat pump energy (kWh, total_increasing) |
    | `sensor.gas_meter_gas` | P1 gas meter (m³) |
    | `sensor.remeha_heatpump_outdoor_temperature` | outdoor temperature |
-   | `sensor.remeha_heatpump_heating_energy_delivered_yesterday` / `_consumed_yesterday` | Remeha integration, daily totals of yesterday (comparison only) |
+   | `sensor.remeha_heatpump_heat_pump_heat_produced_yesterday` / `sensor.remeha_heatpump_heat_pump_electricity_yesterday` | Remeha integration, daily totals of yesterday (comparison only) |
    | `climate.hele_huis`, `sensor.hele_huis_*` | Remeha zone (dashboard only) |
 
 5. First create two number helpers (box mode) under **Settings → Devices & services → Helpers** for the prices: `input_number.stroomprijs_huidig_tarief` (€/kWh, electricity) and `input_number.gasprijs_per_m3` (€/m³, gas). The packages read prices only from these; without them the cost sensors stay *unavailable*.
-6. Restart HA. Then set the gas calorific value (default 9.77 kWh/m³) and the boiler efficiency in the `input_number` helpers, or check them there.
+6. Restart HA. Then set the helpers once. They deliberately have no fixed initial value, so your own setting survives a restart: *Gas calorische waarde* 9.77 kWh/m³ (higher heating value), *Tzerra rendement* your measured boiler efficiency on HHV (ours ~0.90 over the season; see *Rendement Tzerra deze maand*), *Stookgrens graaddagen* 18 °C.
 7. Optionally add the script `homeassistant/scripts/cop_schone_lei.yaml`, the "clean slate" script.
 
 What the packages do:
@@ -192,7 +200,8 @@ What the packages do:
 - `warmtepomp_cop_vergelijking.yaml`: measured COP, hybrid share, defrost loss, measured boiler efficiency, net COP.
 - `warmtepomp_remeha.yaml`: measured vs Remeha cloud (daily, monthly, seasonal), built from Remeha's 'yesterday' totals without double counting.
 - `warmtepomp_besparing.yaml`: savings in € versus gas, using the Jinja macro.
-- `warmtepomp_warmwater.yaml`: splits P1 gas into domestic hot water and space heating (combi boiler: burner on via smart plug + no flow in the boiler loop = hot water). Also makes the boiler efficiency figure exclude hot water. Needs a smart plug on the boiler (`sensor.cv_power`).
+- `warmtepomp_warmwater.yaml`: splits every P1 gas step into domestic hot water and space heating. Hot water: burner on at high power (smart plug on the boiler > 45 W) and no flow in the boiler loop. Space heating: the COP meter measures boiler heat (≥ 0.5 kW); the smart plug cannot see this, because the boiler then burns at low power. If both happen in one gas step, the space-heating share is the measured boiler heat ÷ (calorific value × boiler efficiency) and the rest is hot water. Hot water + space heating = P1 gas, exactly. Needs a smart plug on the boiler (`sensor.cv_power`).
+- `warmtepomp_historie.yaml`: stores thermostat (room temperature, setpoint, heat demand), heating curve, activity temperatures, operating states (% of time) and outdoor humidity in long-term statistics for later analysis, plus the Elga parameters HP000 and HP030 that you enter by hand in a helper. Adjust `climate.*`, `sensor.<zone>_*` and `weather.*` to your own entities.
 - `warmtepomp_graaddagen.yaml`: heating per weighted degree day (kWh/ggd) per day, month and season. Weighting follows the Dutch convention: Nov–Feb ×1.1, Mar/Oct ×1.0, Apr–Sep ×0.8; the base temperature defaults to 18 °C.
 
 All utility meters have a `unique_id`. Without one, you get duplicate `_2` entities after a reload.
@@ -221,7 +230,24 @@ The integration totals stored on the ESP32 (such as *Flow total*) are kept. That
 
 ---
 
-## 10. Troubleshooting
+## 10. Accuracy and known limitations
+
+What I found after a few weeks of data (December 2026):
+
+- **Cross-check with Remeha.** With the system properly filled, the heat measured here and the heat the Remeha cloud reports differ by at most 5% per day (+0.9% over a month). These are two independent measurements, so the heat figure is reliable.
+- **Remeha electricity is an estimate.** It is 8–21% higher than the HomeWizard reading. The circulation pump is not the cause: the HomeWizard includes it (about 60 W at full speed). The COP the Remeha app shows is therefore too low.
+- **Air or low pressure distorts the flow.** During a leak with low system pressure, the measured heat and the Remeha figures disagreed by 8–46%. Leave such periods out of comparisons.
+- **ΔT offset at operating temperature.** A sensor calibrated only in ice can be 0.1 K off at 30 °C, which is about 3% in heat. See 6.1 and 6.3.
+- **Flow meter beyond its calibration.** See 6.2. In my case the Remeha cross-check shows no large error, but the uncertainty is a few percent.
+- **Boiler efficiency needs enough space-heating gas.** In gas steps in which hot water was also tapped, the space-heating share is calculated with *Tzerra rendement*. With little space-heating gas, the "measured" efficiency simply returns your setting. That is why *Rendement Tzerra* only shows from 3 m³ a month (1 m³ a day).
+- **The boiler starts after a defrost.** The Elga starts the boiler for about 2–3 minutes after every defrost, even above HP000 (seen at +6 °C with HP000 at −5): about 0.03 m³ gas per defrost. This is measured correctly as boiler heat.
+- **Savings after a restart.** If *Besparing warmtepomp totaal* goes *unavailable*, for example during a restart, it starts again from the simple formula (totals × current prices). The difference is usually tens of cents.
+- **Seasonal Remeha comparison** counts every day, including days on which Remeha reported incomplete figures. After a disturbed period, use the button *Remeha-vergelijking opnieuw beginnen* (this also clears the current month).
+- **Small effects you can ignore:** the first 30 s after the boiler loop opens count as heat pump heat (delay of *Ketellus actief*); the boiler heat that rewarms the heat exchanger after a defrost, with the compressor off, does not count as defrost loss; `cp_water` 4.15 is 0.3% low at 25–30 °C.
+
+---
+
+## 11. Troubleshooting
 
 | Symptom | Cause / fix |
 |---|---|
@@ -236,7 +262,7 @@ The integration totals stored on the ESP32 (such as *Flow total*) are kept. That
 
 ---
 
-## 11. Repository layout
+## 12. Repository layout
 
 ```
 esphome/
@@ -249,6 +275,7 @@ homeassistant/
   dashboards/elga_ace_cop_dashboard.yaml
 hardware/enclosure/          3D-printable enclosure (PLA), v3 = 3 MAX31865 slots
 docs/img/                    hydraulic and wiring diagrams
+CHANGELOG.md                 release notes
 ```
 
 The YAML comments and entity names are in Dutch. The logic is easy to follow with the diagrams above.

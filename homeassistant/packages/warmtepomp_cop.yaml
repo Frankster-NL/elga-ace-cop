@@ -3,13 +3,14 @@
 # Warmte komt uit de COP-meter (ESPHome); de Remeha-vergelijking staat in warmtepomp_remeha.yaml.
 # Buitentemperatuur: Remeha-integratie (apparaat "Remeha HeatPump").
 
+# Geen 'initial': anders zet HA de waarde bij elke herstart terug.
 input_number:
   gas_calorische_waarde:
     name: Gas calorische waarde
     min: 8
     max: 12
     step: 0.01
-    initial: 9.77          # bovenwaarde NL aardgas
+    # Instellen via Helpers: 9,77 (bovenwaarde NL aardgas)
     unit_of_measurement: kWh/m³
     mode: box
     icon: mdi:fire
@@ -18,7 +19,7 @@ input_number:
     min: 0.70
     max: 1.10
     step: 0.01
-    initial: 0.95          # op bovenwaarde, HR-ketel lage temp
+    # Instellen via Helpers: gemeten rendement op bovenwaarde (Tzerra, seizoen 2026/2027: ~0,90)
     mode: box
     icon: mdi:water-boiler
 

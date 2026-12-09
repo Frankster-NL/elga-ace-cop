@@ -107,6 +107,9 @@ template:
 
       # Gemeten cv-rendement van de Tzerra: ketelwarmte (flow × ΔT) / cv-gas.
       # cv-gas = P1-gas zonder warm water (zie warmtepomp_warmwater.yaml).
+      # Pas vanaf 3 m³ cv-gas: in gasstappen met ook warm water wordt het cv-deel
+      # berekend met input_number.cv_rendement. Bij weinig cv-gas komt het
+      # "gemeten" rendement dan vanzelf rond de ingestelde waarde uit.
       - name: "Rendement Tzerra deze maand"
         unique_id: rendement_tzerra_maand
         unit_of_measurement: "%"
@@ -118,7 +121,7 @@ template:
                  * states('input_number.gas_calorische_waarde') | float(9.77)) * 100) | round(1) }}
         availability: >
           {{ has_value('sensor.cv_warmte_gemeten_maand')
-             and states('sensor.gas_cv_maand') | float(0) > 0.5 }}
+             and states('sensor.gas_cv_maand') | float(0) > 3 }}
 
       # Ontdooiverlies: deel van de geleverde warmte dat terug de buitenunit in ging
       - name: "Ontdooiverlies deze maand"
@@ -182,7 +185,7 @@ template:
         unit_of_measurement: "%"
         state_class: measurement
         icon: mdi:water-boiler
-        state: "{{ (cg / (gp * cal) * 100) | round(1) if gp > 0.3 else none }}"
+        state: "{{ (cg / (gp * cal) * 100) | round(1) if gp > 1 else none }}"
         attributes:
           ketelwarmte_kwh: "{{ cg | round(2) }}"
           gas_m3: "{{ gp | round(3) }}"

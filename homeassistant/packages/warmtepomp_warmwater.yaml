@@ -1,17 +1,28 @@
 # packages/warmtepomp_warmwater.yaml
 # Gasverbruik splitsen in WARM WATER en CV (ruimteverwarming) – Remeha Tzerra (combi).
 #
-# Principe: de Tzerra heeft warmwatervoorrang. Tijdens tappen gaat de driewegklep
-# om en stroomt er niets door leiding 5 (ketellus). Dus:
-#   brander aan  (Tzerra-stekker > 45 W)  +  geen debiet in leiding 5  →  warm water
-#   brander aan                            +  debiet in leiding 5      →  cv
-# Elke stap van de P1-gasmeter wordt verdeeld naar rato van de brandertijd per soort
-# sinds de vorige stap. Gas warm water + gas cv = P1-gas, exact.
+# Principe (v2, 26-11-2026):
+#   - Warm water: Tzerra-stekker > 45 W (brander op hoog vermogen) én geen debiet in
+#     leiding 5 (de Tzerra heeft warmwatervoorrang; de driewegklep sluit de cv-kant).
+#   - CV: de COP-meter ziet de ketel warmte leveren (ketel thermisch vermogen ≥ 0,5 kW).
+#     LET OP: de stekker is hiervoor NIET bruikbaar. Bij cv-bedrijf brandt de Tzerra
+#     meestal op laag vermogen en meet de stekker ~33 W (gelijk aan alleen de pomp).
+#     (Gemeten 24–26 nov: in 99% van de 5-minutenblokken met 3–17 kW ketelwarmte
+#     kwam de stekker niet boven 45 W.)
+#   - Verdeling per P1-gasstap:
+#       * alleen warmwatertijd, geen ketelwarmte   → alles warm water
+#       * geen warmwatertijd                       → alles cv (bij ketelwarmte of stromende
+#                                                     ketellus), anders warm water
+#       * gemengd (tappen tijdens cv-bedrijf)      → cv-deel = gemeten ketelwarmte in die stap
+#                                                     ÷ (calorische waarde × cv_rendement),
+#                                                     de rest is warm water
+#     Gas warm water + gas cv = P1-gas, exact.
+#   Vorige versie verdeelde gemengde stappen naar brandertijd; omdat cv-branden niet
+#   werd gezien, ging dan de hele stap (incl. cv-gas) naar warm water.
 #
-# Bonus: het Tzerra-rendement wordt hiermee zuiver (ketelwarmte / cv-gas, zonder tapwater).
-#
-# Bronnen: sensor.cv_power (stekker Tzerra), sensor.elga_ace_cop_debiet_ketellus (COP-meter),
-#          sensor.gas_meter_gas (P1).
+# Bronnen: sensor.cv_power (stekker Tzerra), sensor.elga_ace_cop_debiet_ketellus,
+#          sensor.elga_ace_cop_ketel_thermisch_vermogen, sensor.elga_ace_cop_ketel_warmte,
+#          sensor.gas_meter_gas (P1), input_number.gas_calorische_waarde, input_number.cv_rendement.
 
 template:
   # ---------- Wat doet de Tzerra nu? ----------
@@ -19,7 +30,8 @@ template:
       - name: "Tzerra brander"
         unique_id: tzerra_brander
         icon: mdi:fire
-        # stand-by ~4 W · alleen pomp ~33 W · brander/ventilator 55–90 W
+        # stand-by ~4 W · pomp of cv op laag vermogen ~33 W · warm water (hoog vermogen) 55–90 W
+        # Ziet dus alleen branden op hoog vermogen (warm water), niet cv op laag vermogen.
         state: "{{ states('sensor.cv_power') | float(0) > 45 }}"
         delay_off: "00:00:15"
 
@@ -34,9 +46,9 @@ template:
       - name: "Tzerra cv actief"
         unique_id: tzerra_cv_actief
         icon: mdi:radiator
+        # Op basis van de gemeten ketelwarmte (COP-meter), niet de stekker.
         state: >
-          {{ 1 if is_state('binary_sensor.tzerra_brander', 'on')
-                  and states('sensor.elga_ace_cop_debiet_ketellus') | float(0) >= 1 else 0 }}
+          {{ 1 if states('sensor.elga_ace_cop_ketel_thermisch_vermogen') | float(0) >= 0.5 else 0 }}
 
   # ---------- Verdeling van elke P1-gasstap ----------
   - triggers:
@@ -47,8 +59,24 @@ template:
       g_old: "{{ trigger.from_state.state | float(-1) if trigger.from_state else -1 }}"
       dg: "{{ (g_new - g_old) if (g_new >= 0 and g_old >= 0 and 0 <= (g_new - g_old) < 1) else 0 }}"
       hw: "{{ states('sensor.tzerra_warm_water_branduren') | float(-1) }}"
-      hc: "{{ states('sensor.tzerra_cv_branduren') | float(-1) }}"
+      kw: "{{ states('sensor.elga_ace_cop_ketel_warmte') | float(-1) }}"
+      hw_v: "{{ state_attr('sensor.gas_cv', 'hw') }}"
+      kw_v: "{{ state_attr('sensor.gas_cv', 'kw') }}"
+      # Warmwatertijd (h) en gemeten ketelwarmte (kWh) sinds de vorige gasstap
+      dw: "{{ ([hw - hw_v | float(hw), 0] | max) if hw >= 0 and hw_v is not none else 0 }}"
+      dk: >
+        {% set x = kw - kw_v | float(kw) if kw >= 0 and kw_v is not none else 0 %}
+        {{ x if 0 <= x < 50 else 0 }}
       ketellus_nu: "{{ states('sensor.elga_ace_cop_debiet_ketellus') | float(0) >= 1 }}"
+      kwh_m3: >
+        {{ states('input_number.gas_calorische_waarde') | float(9.77)
+           * states('input_number.cv_rendement') | float(0.90) }}
+      cv_m3: >
+        {% if dg <= 0 %}0
+        {% elif dw > 0 %}{{ [dg, dk / kwh_m3] | min }}
+        {% elif dk > 0.02 or ketellus_nu %}{{ dg }}
+        {% else %}0{% endif %}
+      ww_m3: "{{ [dg - cv_m3, 0] | max }}"
     sensor:
       - name: "Gas warm water"
         unique_id: gas_warm_water_totaal
@@ -56,16 +84,7 @@ template:
         device_class: gas
         state_class: total_increasing
         icon: mdi:shower-head
-        state: >
-          {% set dw = hw - this.attributes.get('hw', hw) | float(hw) %}
-          {% set dc = hc - this.attributes.get('hc', hc) | float(hc) %}
-          {% set dw = [dw, 0] | max if hw >= 0 and hc >= 0 else 0 %}
-          {% set dc = [dc, 0] | max if hw >= 0 and hc >= 0 else 0 %}
-          {% set f = dw / (dw + dc) if (dw + dc) > 0 else (0 if ketellus_nu else 1) %}
-          {{ (this.state | float(0) + dg * f) | round(3) }}
-        attributes:
-          hw: "{{ hw if hw >= 0 else this.attributes.get('hw') }}"
-          hc: "{{ hc if hc >= 0 else this.attributes.get('hc') }}"
+        state: "{{ (this.state | float(0) + ww_m3) | round(3) }}"
 
       - name: "Gas cv"
         unique_id: gas_cv_totaal
@@ -73,16 +92,13 @@ template:
         device_class: gas
         state_class: total_increasing
         icon: mdi:radiator
-        state: >
-          {% set dw = hw - this.attributes.get('hw', hw) | float(hw) %}
-          {% set dc = hc - this.attributes.get('hc', hc) | float(hc) %}
-          {% set dw = [dw, 0] | max if hw >= 0 and hc >= 0 else 0 %}
-          {% set dc = [dc, 0] | max if hw >= 0 and hc >= 0 else 0 %}
-          {% set f = dc / (dw + dc) if (dw + dc) > 0 else (1 if ketellus_nu else 0) %}
-          {{ (this.state | float(0) + dg * f) | round(3) }}
+        state: "{{ (this.state | float(0) + cv_m3) | round(3) }}"
         attributes:
-          hw: "{{ hw if hw >= 0 else this.attributes.get('hw') }}"
-          hc: "{{ hc if hc >= 0 else this.attributes.get('hc') }}"
+          # Stand bij deze gasstap; de volgende stap rekent het verschil hiermee uit.
+          hw: "{{ hw if hw >= 0 else hw_v }}"
+          kw: "{{ kw if kw >= 0 else kw_v }}"
+          laatste_stap_ww_m3: "{{ ww_m3 | round(4) }}"
+          laatste_stap_cv_m3: "{{ cv_m3 | round(4) }}"
 
   # ---------- Afgeleid ----------
   - sensor:
